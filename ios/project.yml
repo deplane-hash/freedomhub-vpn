@@ -1,0 +1,19 @@
+name: FreedomHub
+options:
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  FreedomHub:
+    type: application
+    platform: iOS
+    sources: [Sources]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: at.freedomhub.rillip
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: FreedomHub
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        SWIFT_VERSION: 5.0
+        TARGETED_DEVICE_FAMILY: 1
+        MARKETING_VERSION: 0.4.0
+        CURRENT_PROJECT_VERSION: 1

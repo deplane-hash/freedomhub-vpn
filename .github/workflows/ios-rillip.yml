@@ -21,7 +21,10 @@ jobs:
           xcodebuild -project ios/FreedomHub.xcodeproj -scheme FreedomHub -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/DerivedData" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
           mkdir -p Payload
           cp -R "$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/FreedomHub.app" Payload/
+          test -d Payload/FreedomHub.app/PlugIns/Tunnel.appex
+          plutil -lint Payload/FreedomHub.app/PlugIns/Tunnel.appex/Info.plist
           ditto -c -k --keepParent Payload FreedomHub-unsigned.ipa
+          unzip -t FreedomHub-unsigned.ipa
       - uses: actions/upload-artifact@v4
         with:
           name: FreedomHub-unsigned

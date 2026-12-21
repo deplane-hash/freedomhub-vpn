@@ -4,11 +4,14 @@ on:
     branches: [ios-rillip]
     paths: ['ios/**', '.github/workflows/ios-rillip.yml']
   workflow_dispatch:
+concurrency:
+  group: ios-rillip-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4

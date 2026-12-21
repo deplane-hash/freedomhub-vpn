@@ -8,6 +8,7 @@ struct FreedomHubApp: App {
 }
 
 struct ContentView: View {
+    @StateObject private var tunnel = TunnelTestModel()
     @State private var profile = Profile.balanced
     @State private var results: [String] = []
     @State private var failed = false
@@ -27,7 +28,7 @@ struct ContentView: View {
                         Text("RillIP").font(.largeTitle.bold())
                         Text("Protocol development build")
                             .foregroundStyle(.secondary)
-                        Label("VPN disconnected", systemImage: "circle")
+                        Label(tunnel.status, systemImage: tunnel.connected ? "checkmark.circle.fill" : "circle")
                             .font(.headline)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -97,7 +98,33 @@ struct ContentView: View {
                     }
                     .padding(24)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
-                    Text("This development build checks local frames and authenticated gateway control messages. System VPN forwarding is pending.")
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("Packet tunnel").font(.headline)
+                        Text("Private IPv4 test route to France")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        Button {
+                            if tunnel.connected || tunnel.connecting {
+                                tunnel.disconnect()
+                            } else {
+                                Task { await tunnel.connect(code: code, profile: profile) }
+                            }
+                        } label: {
+                            Text(tunnel.connected || tunnel.connecting ? "Disconnect" : "Connect test tunnel")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                        .disabled(code.isEmpty && !tunnel.connected && !tunnel.connecting)
+                        Button("Send IP test packet") { tunnel.checkPacket() }
+                            .buttonStyle(.bordered)
+                            .disabled(!tunnel.connected)
+                        if !tunnel.probeResult.isEmpty {
+                            Text(tunnel.probeResult).font(.subheadline)
+                        }
+                    }
+                    .padding(24)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
+                    Text("The test tunnel routes only the lab endpoint 192.0.2.1. Internet forwarding is pending.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }.padding(20)
             }

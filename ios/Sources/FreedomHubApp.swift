@@ -11,6 +11,10 @@ struct ContentView: View {
     @State private var profile = Profile.balanced
     @State private var results: [String] = []
     @State private var failed = false
+    @State private var code = ""
+    @State private var gatewayResults: [String] = []
+    @State private var busy = false
+    @State private var gatewayFailed = false
 
     var body: some View {
         NavigationStack {
@@ -58,7 +62,42 @@ struct ContentView: View {
                     .padding(24)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
 
-                    Text("The network tunnel and device enrollment are pending. This build runs local framing checks.")
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("French gateway").font(.headline)
+                        SecureField("Gateway test code", text: $code)
+                            .textContentType(.password)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .textFieldStyle(.roundedBorder)
+                        Button {
+                            let selected = profile
+                            let secret = code
+                            busy = true
+                            gatewayResults = []
+                            Task {
+                                defer { busy = false }
+                                do {
+                                    gatewayResults = try await GatewayCheck.run(profile: selected, code: secret)
+                                    gatewayFailed = false
+                                } catch {
+                                    gatewayResults = [error.localizedDescription]
+                                    gatewayFailed = true
+                                }
+                            }
+                        } label: {
+                            if busy { ProgressView().frame(maxWidth: .infinity) }
+                            else { Text("Test live gateway").frame(maxWidth: .infinity) }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                        .disabled(busy || code.isEmpty)
+                        ForEach(gatewayResults, id: \.self) { result in
+                            Label(result, systemImage: gatewayFailed ? "xmark.circle" : "checkmark.circle")
+                        }
+                    }
+                    .padding(24)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24))
+                    Text("This development build checks local frames and authenticated gateway control messages. System VPN forwarding is pending.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }.padding(20)
             }

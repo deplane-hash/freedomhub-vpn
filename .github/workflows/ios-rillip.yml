@@ -1,0 +1,29 @@
+name: iOS unsigned build
+on:
+  push:
+    branches: [ios-rillip]
+    paths: ['ios/**', '.github/workflows/ios-rillip.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - name: Generate project
+        working-directory: ios
+        run: xcodegen generate
+      - name: Build unsigned iPhone app
+        run: |
+          xcodebuild -project ios/FreedomHub.xcodeproj -scheme FreedomHub -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/DerivedData" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+          mkdir -p Payload
+          cp -R "$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/FreedomHub.app" Payload/
+          ditto -c -k --keepParent Payload FreedomHub-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FreedomHub-unsigned
+          path: FreedomHub-unsigned.ipa
+          if-no-files-found: error

@@ -2,18 +2,40 @@ name: FreedomHub
 options:
   deploymentTarget:
     iOS: "16.0"
+settings:
+  base:
+    SWIFT_VERSION: 5.0
+    MARKETING_VERSION: 0.4.0
+    CURRENT_PROJECT_VERSION: 2
 targets:
   FreedomHub:
     type: application
     platform: iOS
     sources: [Sources]
+    dependencies:
+      - target: Tunnel
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: at.freedomhub.rillip
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: FreedomHub
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
-        SWIFT_VERSION: 5.0
         TARGETED_DEVICE_FAMILY: 1
-        MARKETING_VERSION: 0.4.0
-        CURRENT_PROJECT_VERSION: 1
+        CODE_SIGN_ENTITLEMENTS: NetworkExtension.entitlements
+  Tunnel:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Tunnel
+        excludes: [Info.plist]
+      - Sources/RillIP.swift
+      - Sources/GatewayCheck.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: at.freedomhub.rillip.Tunnel
+        INFOPLIST_FILE: Tunnel/Info.plist
+        CODE_SIGN_ENTITLEMENTS: NetworkExtension.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        TARGETED_DEVICE_FAMILY: 1

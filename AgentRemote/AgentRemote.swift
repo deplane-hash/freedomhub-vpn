@@ -23,6 +23,7 @@ struct Session: Identifiable, Codable {
     let number: Int
     let title: String
     var thread: String?
+    var unfinished: UUID?
     var messages: [Message] = []
     var draft = ""
     var pinned = false
@@ -86,7 +87,7 @@ final class Remote: ObservableObject {
     @Published var running: Set<UUID> = []
     @Published var activity: [UUID: String] = [:]
     private var client: SSHClient?
-    private var turns: [UUID: UUID] = [:]
+    var pausedScroll: Set<UUID> = []
     @Published var positions: [UUID: UUID] = [:]
     private var tasks: [UUID: Task<Void, Never>] = [:]
     private var storage: URL {
@@ -142,6 +143,15 @@ final class Remote: ObservableObject {
             if settings != server {
                 sessions = []
                 positions = [:]
+                pausedScroll = []
+            }
+            for index in sessions.indices {
+                guard let turn = sessions[index].unfinished else { continue }
+                let check = "import os,sys,tempfile; print(os.path.isdir(os.path.join(tempfile.gettempdir(), 'agent-remote-'+sys.argv[1])))"
+                let result = try? await connection.executeCommand("python3 -c " + quoted(check) + " " + turn.uuidString, maxResponseSize: 64)
+                if let result, String(decoding: result.readableBytesView, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) == "False" {
+                    sessions[index].unfinished = nil
+                }
             }
             server = settings
             client = connection
@@ -150,7 +160,7 @@ final class Remote: ObservableObject {
         } catch let failure as RemoteError {
             error = failure.localizedDescription
         } catch {
-            error = "SSH connection failed. Check the address, account and server public key."
+            self.error = "SSH connection failed. Check the address, account and server public key."
         }
     }
 
@@ -174,9 +184,9 @@ final class Remote: ObservableObject {
     func send(_ id: UUID) {
         guard let client, !running.contains(id), let index = sessions.firstIndex(where: { $0.id == id }) else { return }
         let prompt = sessions[index].draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prompt.isEmpty, prompt.utf8.count <= 24000 else { return }
+        guard sessions[index].unfinished == nil, !prompt.isEmpty, prompt.utf8.count <= 24000 else { return }
         let turn = UUID()
-        turns[id] = turn
+        sessions[index].unfinished = turn
         let request = command(folder: server.folder, thread: sessions[index].thread, prompt: prompt, turn: turn)
         sessions[index].messages.append(Message(sender: "You", text: prompt))
         sessions[index].draft = ""
@@ -184,8 +194,11 @@ final class Remote: ObservableObject {
         activity[id] = "Working"
         save()
         tasks[id] = Task {
+            var exceededLimit = false
             defer {
-                turns[id] = nil
+                if let index = sessions.firstIndex(where: { $0.id == id }), client.isConnected && !Task.isCancelled && !exceededLimit {
+                    sessions[index].unfinished = nil
+                }
                 running.remove(id)
                 tasks[id] = nil
                 activity[id] = nil
@@ -205,20 +218,28 @@ final class Remote: ObservableObject {
                     }
                     guard case .stdout(let bytes) = chunk else { continue }
                     received += bytes.readableBytes
-                    guard received <= 4_000_000 else { throw RemoteError.oversized }
+                    if received > 4_000_000 {
+                        if !exceededLimit { stop(id) }
+                        exceededLimit = true
+                        continue
+                    }
                     buffer.append(contentsOf: bytes.readableBytesView)
-                    guard buffer.count < 4_000_000 else { throw RemoteError.oversized }
+
                     while let newline = buffer.firstIndex(of: 10) {
                         let line = Data(buffer[..<newline])
                         buffer.removeSubrange(...newline)
                         if event(line, id: id) { finished = true }
                     }
                 }
+                if exceededLimit {
+                    exceededLimit = false
+                    throw RemoteError.oversized
+                }
                 if !buffer.isEmpty, event(buffer, id: id) { finished = true }
                 if !finished { throw RemoteError.incomplete }
             } catch {
                 if let index = sessions.firstIndex(where: { $0.id == id }) {
-                    let text = Task.isCancelled ? "Disconnected. The remote task may still be running." :
+                    let text = error is RemoteError ? error.localizedDescription : Task.isCancelled ? "Disconnected. The remote task may still be running." :
                         (activity[id] == "Stopping…" ? "Stop requested. Check the server if the task continues." : "Codex stopped. Check the server connection and Codex login.")
                     let detail = diagnostics.isEmpty || Task.isCancelled ? "" : "\n" + String(decoding: diagnostics, as: UTF8.self)
                     sessions[index].messages.append(Message(sender: "Status", text: text + detail))
@@ -229,14 +250,27 @@ final class Remote: ObservableObject {
     }
 
     func stop(_ id: UUID) {
-        guard let client, let turn = turns[id] else { return }
+        guard let client, let turn = sessions.first(where: { $0.id == id })?.unfinished else { return }
         activity[id] = "Stopping…"
         Task {
-            let code = "import os,sys,tempfile; open(os.path.join(tempfile.gettempdir(), 'agent-remote-'+sys.argv[1], 'stop'), 'x').close()"
+            let code = """
+            import os, sys, tempfile, time
+            directory = os.path.join(tempfile.gettempdir(), "agent-remote-" + sys.argv[1])
+            for attempt in range(20):
+                if os.path.isdir(directory):
+                    open(os.path.join(directory, "stop"), "x").close()
+                    break
+                time.sleep(0.1)
+            else:
+                sys.exit(1)
+            """
             do {
                 _ = try await client.executeCommand("python3 -c " + quoted(code) + " " + turn.uuidString)
+                if !running.contains(id) && sessions.first(where: { $0.id == id })?.unfinished == turn {
+                    activity[id] = "Reconnect to check task status."
+                }
             } catch {
-                if turns[id] == turn {
+                if sessions.first(where: { $0.id == id })?.unfinished == turn {
                     activity[id] = "Stop failed. Try again."
                 }
             }
@@ -432,17 +466,24 @@ struct Conversation: View {
                         }
                         if let activity = remote.activity[id] {
                             ProgressView(activity)
+                        } else if session.unfinished != nil {
+                            Text("Previous task interrupted. Reconnect to check its status.")
+                                .foregroundStyle(.secondary)
                         }
                     }.scrollTargetLayout().padding()
                 }
                 .scrollPosition(id: $position)
                 .onAppear {
-                    position = remote.positions[id] ?? session.messages.last?.id
+                    following = !remote.pausedScroll.contains(id)
+                    position = following ? session.messages.last?.id : remote.positions[id]
                 }
                 .onChange(of: position) { _, value in
                     remote.positions[id] = value
                 }
-                .simultaneousGesture(DragGesture().onChanged { _ in following = false })
+                .simultaneousGesture(DragGesture().onChanged { _ in
+                    following = false
+                    remote.pausedScroll.insert(id)
+                })
                 .onChange(of: session.messages.count) { _, _ in
                     if following, let last = session.messages.last { reader.scrollTo(last.id, anchor: .bottom) }
                 }
@@ -464,23 +505,23 @@ struct Conversation: View {
             .safeAreaInset(edge: .bottom) {
                 HStack {
                     if !following {
-                        Button { following = true; position = session.messages.last?.id } label: {
+                        Button { remote.pausedScroll.remove(id); following = true; position = session.messages.last?.id } label: {
                             Image(systemName: "arrow.down").frame(width: 44, height: 44)
                         }.accessibilityLabel("Jump to latest")
                     }
                     TextField("Send a prompt…", text: $remote.sessions[index].draft, axis: .vertical)
                         .lineLimit(1...5).textFieldStyle(.roundedBorder)
-                    if remote.running.contains(id) {
+                    if session.unfinished != nil {
                         Button { remote.stop(id) } label: {
                             Image(systemName: "stop.fill").frame(width: 44, height: 44)
                         }.accessibilityLabel("Stop task").disabled(!remote.connected || remote.activity[id] == "Stopping…")
                     } else {
-                        Button { following = true; remote.send(id) } label: {
-                        Image(systemName: "arrow.up.circle.fill").font(.title).frame(width: 44, height: 44)
-                    }.accessibilityLabel("Send prompt")
-                        .disabled(!remote.connected || remote.running.contains(id) ||
-                            session.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-                            session.draft.utf8.count > 24000)
+                        Button { remote.pausedScroll.remove(id); following = true; remote.send(id) } label: {
+                            Image(systemName: "arrow.up.circle.fill").font(.title).frame(width: 44, height: 44)
+                        }.accessibilityLabel("Send prompt")
+                            .disabled(!remote.connected || remote.running.contains(id) ||
+                                session.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                                session.draft.utf8.count > 24000)
                     }
                 }.padding().background(.bar)
             }
